@@ -5,7 +5,7 @@ C=/etc/NetworkManager/system-connections/birdy-hotspot.nmconnection
 if [ "$1" = --remove ]; then systemctl disable --now birdy-wifi.service; rm -f /etc/systemd/system/birdy-wifi.service /usr/local/sbin/birdy-wifi; nmcli con delete birdy-hotspot; systemctl daemon-reload; echo "Removed."; exit; fi
 set -e
 install -m 755 "$(dirname "$0")/birdy-wifi" /usr/local/sbin/birdy-wifi
-PW=${BIRDY_WIFI_PASSWORD:-$(tr -dc a-hjkmnp-z2-9 < /dev/urandom | head -c 12 || true)}      # a new one per install, or set your own
+PW=${BIRDY_WIFI_PASSWORD:-openflight}      # to use your own: sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh
 [ ${#PW} -ge 8 ] || { echo "The password needs at least 8 characters."; exit 1; }
 umask 077; cat > $C <<K
 [connection]

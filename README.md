@@ -70,7 +70,7 @@ These steps were worked out on one Pi running Debian 13 (Raspberry Pi OS) with k
    @reboot /home/<you>/birdy/putt-ui/run.sh
    ```
 
-7. **Birdy's own Wi-Fi (optional).** Run `sudo bash install-hotspot.sh`. It prints a new password for a network called **Birdy**. When Birdy can't find a known network for about a minute, join that one and open `http://10.42.0.1:8080`. To undo it, add `--remove`.
+7. **Birdy's own Wi-Fi (optional).** Run `sudo bash install-hotspot.sh`. When Birdy can't find a known network for about a minute, it makes one called **Birdy** with the password `openflight`. Join it and open `http://10.42.0.1:8080`. The password is public, so anyone nearby could join and see the camera. To set your own, run `sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh`. To undo it, add `--remove`.
 
 The page has no login. Anyone on the same network can open it and see the camera, so only use Birdy on networks you trust.
 
