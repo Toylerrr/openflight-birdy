@@ -4,7 +4,7 @@
 # Everything is inside main(), so this file can be replaced by an update while it runs.
 URL=https://github.com/Toylerrr/openflight-birdy.git
 STATE=/var/lib/birdy; HELPER=/usr/local/sbin/birdy-admin; SUDOERS=/etc/sudoers.d/birdy-admin
-AVAHI=/etc/avahi/services/birdy.service; UNITS=/etc/systemd/system; NAME=openflight-birdy
+AVAHI=/etc/avahi/services/birdy.service; UNITS=/etc/systemd/system
 die(){ echo "$*" >&2; exit 1; }
 as(){ runuser -u "$U" -- env HOME="$(getent passwd "$U" | cut -d: -f6)" GIT_TERMINAL_PROMPT=0 "$@"; }
 g(){ as git -C "$REPO" "$@"; }
@@ -30,21 +30,9 @@ repo(){                                                       # updates need a g
 
 certificate(){                                                # made once and kept: a new one means pairing again
   [ -s $STATE/cert.pem ] && [ -s $STATE/key.pem ] && return
-  as openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -not_before 20200101000000Z -not_after 20400101000000Z -subj "/CN=$NAME" \
-    -addext "subjectAltName=DNS:$NAME.local" -addext "basicConstraints=critical,CA:FALSE" -keyout $STATE/key.new -out $STATE/cert.new 2>/dev/null || die "Couldn't make the certificate. This needs OpenSSL 3.4 or later."
+  as openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -not_before 20200101000000Z -not_after 20400101000000Z -subj "/CN=Birdy" \
+    -addext "subjectAltName=DNS:$(hostname).local" -addext "basicConstraints=critical,CA:FALSE" -keyout $STATE/key.new -out $STATE/cert.new 2>/dev/null || die "Couldn't make the certificate. This needs OpenSSL 3.4 or later."
   chmod 600 $STATE/key.new $STATE/cert.new; mv $STATE/key.new $STATE/key.pem; mv $STATE/cert.new $STATE/cert.pem
-}
-
-hostname_(){
-  local a=${BIRDY_HOSTNAME:-}; [ "$(hostname)" = $NAME ] && return
-  if [ -z "$a" ] && [ -t 0 ]; then read -r -p "Change this Pi's name from $(hostname) to $NAME, so $NAME.local finds it? The old name stops working. [y/N] " a; fi
-  case $a in [Yy]*) ;; *) echo "The name stays $(hostname)."; return;; esac
-  if [ -d /etc/cloud ]; then                                  # cloud-init would put the old name back at the next start
-    echo "preserve_hostname: true" > /etc/cloud/cloud.cfg.d/99-birdy.cfg
-    [ -f /etc/cloud/templates/hosts.debian.tmpl ] && ! grep -q "$NAME" /etc/cloud/templates/hosts.debian.tmpl && echo "127.0.1.1 $NAME" >> /etc/cloud/templates/hosts.debian.tmpl
-  fi
-  grep -qw "$NAME" /etc/hosts || echo "127.0.1.1 $NAME" >> /etc/hosts
-  hostnamectl set-hostname $NAME; systemctl try-restart avahi-daemon.service; echo "This Pi is now $NAME.local."
 }
 
 main(){
@@ -129,7 +117,7 @@ S
     { crontab -u "$U" -l | grep -v "$OLDSTART" || true; } | crontab -u "$U" -
   fi
   pkill -u "$U" -f '^/bin/bash .*putt[^ ]*/run\.sh$' || true; pkill -u "$U" -f '^python3 -u setup_ui\.py$' || true      # the one the crontab started
-  sleep 1; hostname_
+  sleep 1
   systemctl daemon-reload; systemctl enable -q birdy-page.service birdy-admin.service; systemctl restart birdy-page.service birdy-admin.service; sync
   for _ in $(seq 45); do
     if curl -fs -m 4 http://127.0.0.1:8080/api/v1/info >/dev/null && curl -fsk -m 4 https://127.0.0.1:8443/api/v1/pair >/dev/null; then

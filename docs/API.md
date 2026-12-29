@@ -153,7 +153,7 @@ Strongest first, each name once, without Birdy's own.
 ## Finding it
 
 - Announce `_birdy._tcp`, port 8080, with TXT records `id=<id>` and `api=1`.
-- Set the hostname to `openflight-birdy`, so `openflight-birdy.local` works.
+- Birdy keeps whatever hostname its Pi has. Find it by the announcement above, or by an address the user gives; don't assume `openflight-birdy.local`.
 
 ## Reserved
 

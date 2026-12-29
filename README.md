@@ -74,8 +74,6 @@ These steps were worked out on one Pi running Debian 13 (Raspberry Pi OS) with k
 
    It also sets up **Birdy's own Wi-Fi**. When Birdy can't find a known network for about a minute, it makes one called **Birdy**. The installer shows the password at the end, so write it down. To choose your own, run `sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh`. Join that network and open `http://10.42.0.1:8080`.
 
-   It offers to rename the Pi to `openflight-birdy`, so `openflight-birdy.local` finds it.
-
 The putting page has no login. Anyone on the same network can open it and see the camera, so only use Birdy on networks you trust. The settings below do need a password or a key.
 
 ## Managing Birdy
