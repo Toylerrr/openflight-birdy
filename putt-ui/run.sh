@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keeps the Birdy putting page running. Started at power-on from the user's crontab (see README).
+# Runs the Birdy putting page by hand and keeps it running. install-admin.sh sets up starting at power-on instead.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 exec 9>/tmp/birdy-page.lock; flock -n 9 || exit 0          # already running
 while :; do

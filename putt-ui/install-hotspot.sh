@@ -5,12 +5,14 @@ C=/etc/NetworkManager/system-connections/birdy-hotspot.nmconnection
 if [ "$1" = --remove ]; then systemctl disable --now birdy-wifi.service; rm -f /etc/systemd/system/birdy-wifi.service /usr/local/sbin/birdy-wifi; nmcli con delete birdy-hotspot; systemctl daemon-reload; echo "Removed."; exit; fi
 set -e
 install -m 755 "$(dirname "$0")/birdy-wifi" /usr/local/sbin/birdy-wifi
-PW=${BIRDY_WIFI_PASSWORD:-openflight}      # to use your own: sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh
-[ ${#PW} -ge 8 ] || { echo "The password needs at least 8 characters."; exit 1; }
+# Keeps the password it already has. A new one is random; to choose your own: sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh
+OLD=; ID=; [ -f $C ] && { OLD=$(sed -n 's/^psk=//p' $C); ID=$(sed -n 's/^uuid=//p' $C); }
+PW=${BIRDY_WIFI_PASSWORD:-${OLD:-$(python3 -c 'import secrets; print("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10)))')}}
+LC_ALL=C; [[ $PW =~ ^[A-Za-z0-9._@%+=:,/!?*#~^-]{8,63}$ ]] || { echo "The password needs 8 to 63 letters, numbers or simple signs, without spaces."; exit 1; }
 umask 077; cat > $C <<K
 [connection]
 id=birdy-hotspot
-uuid=$(cat /proc/sys/kernel/random/uuid)
+uuid=${ID:-$(cat /proc/sys/kernel/random/uuid)}
 type=wifi
 interface-name=wlan0
 autoconnect=false
