@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""On Birdy's own Wi-Fi, answer phones' "is there internet?" checks so the putting page opens by itself on joining."""
+import os, socket, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+IP, PORT = os.environ.get("PORTAL_IP", "10.42.0.1"), int(os.environ.get("PORTAL_PORT", 80))
+UI, GO = "http://10.42.0.1:8080/", "http://10.42.0.1/go"
+# Apple and Windows: once the page has been opened, say all is well, so the sheet gets a Done button and the phone stays joined.
+OK = {"/hotspot-detect.html": "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>",
+      "/library/test/success.html": "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>",
+      "/connecttest.txt": "Microsoft Connect Test", "/ncsi.txt": "Microsoft NCSI"}
+# Android closes its sign-in window as soon as its check passes, so there the check always leads to the page.
+seen = {}
+
+
+class H(BaseHTTPRequestHandler):
+    timeout = 10
+    def log_message(self, *a): pass
+
+    def do_GET(self):
+        ip, path = self.client_address[0], self.path.split("?")[0]; now = time.monotonic()
+        if path.startswith("http://"): path = "/" + path.split("/", 3)[-1]
+        if path in OK and now - seen.get(ip, -1e9) < 1800:
+            seen[ip] = now; return self.send(200, OK[path])
+        if path == "/go":
+            if len(seen) > 200: seen.clear()
+            seen[ip] = now; print("opened the page for", ip, flush=True); return self.send(302, "", UI)
+        self.send(302, "", GO)
+    do_HEAD = do_GET
+
+    def send(self, code, body, to=None):
+        b = body.encode(); self.send_response(code)
+        if to: self.send_header("Location", to)
+        for k, v in (("Content-Type", "text/html"), ("Content-Length", str(len(b))), ("Cache-Control", "no-store"), ("Connection", "close")): self.send_header(k, v)
+        self.end_headers()
+        if self.command == "GET": self.wfile.write(b)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)     # the address only exists while our Wi-Fi is on
+        super().server_bind()
+    def handle_error(self, *a): pass
+
+
+Server((IP, PORT), H).serve_forever()

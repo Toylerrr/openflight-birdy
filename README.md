@@ -1,0 +1,100 @@
+# OpenFlight Birdy
+
+A small wireless side camera for putting, built to work alongside [OpenFlight](https://github.com/open-flight/openflight). Birdy sits beside the ball, films the putt at about 289 frames a second, and shows the speed, start direction and path on a web page.
+
+**Status: working prototype.** It reads real putts, but no reading has been checked against a tape measure yet. It isn't connected to OpenFlight yet either.
+
+## What it does
+
+- Finds the ball by itself inside a green square on the page
+- Measures putt speed from the first 0.15 seconds of the roll
+- Shows start direction left or right of your aim, and where the ball would pass an 8 ft hole (adjustable)
+- Draws an overhead view of the putt, with an estimate of the total roll
+- Uses a printed floor marker to set the aim and correct for the camera's angle
+- Sets its own brightness while it waits for a ball
+- Makes its own Wi-Fi network when it can't find one it knows
+
+Everything runs on the Raspberry Pi. The phone or computer only shows the page.
+
+## Parts
+
+- Raspberry Pi 3 B+
+- InnoMaker OV9281 camera (mono, global shutter)
+- The printed case in `case/STLs/`
+- The floor marker: `marker/birdy_floor_marker_small.pdf` on paper, or the two-color 3D print (`birdy_marker_white.stl` and `birdy_marker_black.stl`, loaded together as one object)
+
+Print the marker at 100% scale. **Its black square must measure 100 mm.** The larger `marker/birdy_floor_marker.pdf` is an earlier size, and the software doesn't support it.
+
+## Setup
+
+These steps were worked out on one Pi running Debian 13 (Raspberry Pi OS) with kernel 6.18. They haven't been repeated on a fresh install.
+
+1. **Turn on the camera.** In `/boot/firmware/config.txt`, set `camera_auto_detect=0`, add `dtoverlay=ov9281`, then restart.
+
+2. **Install the high-speed camera driver.** Birdy has only been run with OpenFlight's [patched ov9282 driver](https://github.com/open-flight/openflight/tree/main/drivers/ov9281). Build it for your exact kernel, and keep a copy of the original. A kernel update will undo it.
+
+3. **Install the tools:**
+
+   ```bash
+   sudo apt install python3-picamera2 python3-numpy python3-simplejpeg python3-pip gcc v4l-utils
+   ```
+
+4. **Copy this repository to the Pi and build:**
+
+   ```bash
+   cd putt-ui
+   pip install --target lib --no-deps opencv-python-headless
+   gcc -O3 -mcpu=cortex-a53 -shared -fPIC -o ballfit.so ballfit.c -lm
+   gcc -O3 -mcpu=cortex-a53 -o puttcap puttcap.c -lpthread
+   chmod +x cap.sh run.sh birdy-wifi
+   ```
+
+5. **Start it:** run `./run.sh`, then open `http://<your-pi>.local:8080`.
+
+6. **Start at power-on (optional).** Run `crontab -e` and add this line with your own path:
+
+   ```
+   @reboot /home/<you>/birdy/putt-ui/run.sh
+   ```
+
+7. **Birdy's own Wi-Fi (optional).** Run `sudo bash install-hotspot.sh`. It prints a new password for a network called **Birdy**. When Birdy can't find a known network for about a minute, join that one and open `http://10.42.0.1:8080`. To undo it, add `--remove`.
+
+The page has no login. Anyone on the same network can open it and see the camera, so only use Birdy on networks you trust.
+
+## Taking a putt
+
+1. Point Birdy at the floor from the side, angled down, with 60 to 100 cm of floor in view at the ball.
+2. Lay the marker flat, nearer to Birdy than the ball's path, with one edge pointing at the hole.
+3. Put the ball in the green square and keep it still.
+4. Wait for **"Ready. Putt when you like."**, then putt.
+
+Good, even light helps more than any setting.
+
+## What's in here
+
+| Path | What it is |
+|---|---|
+| `putt-ui/setup_ui.py`, `setup.html` | The web page and the putt watcher |
+| `putt-ui/puttcap.c`, `cap.sh` | Camera capture into memory |
+| `putt-ui/track.py`, `ballfit.c` | Finding and following the ball |
+| `putt-ui/aim.py` | Lens correction, direction, speed along the floor, roll estimate |
+| `putt-ui/birdy-wifi`, `install-hotspot.sh` | Birdy's own Wi-Fi |
+| `putt-ui/birdy-portal*`, `install-portal.sh` | Unused: opens the page by itself on joining that Wi-Fi. Never tried with a real phone. |
+| `putt-ui/sim.py`, `e2e.py` | Simulated camera, and a full test that runs on the Pi |
+| `putt-ui/aimtest.py`, `curvetest.py`, `lenstest.py` | Direction and speed tests that run on any computer with NumPy and OpenCV |
+| `setup-ui/` | The first version of the page, for placing the camera only |
+| `case/` | The case design, printed parts and reference models |
+| `marker/` | Floor marker, to print on paper or in 3D |
+| `docs/WRITEUP.md` | How it was built, test results and known limits |
+
+## Known limits
+
+- The lens correction was measured from one camera. Another lens needs its own values for `F` and `K1` in `aim.py`.
+- Direction needs the whole marker in view.
+- Total roll is an estimate that assumes a flat surface.
+- Dim rooms need a longer exposure, which blurs fast putts.
+- After a restart with no internet, putt times can be wrong.
+
+## License
+
+[GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later), the same as OpenFlight.

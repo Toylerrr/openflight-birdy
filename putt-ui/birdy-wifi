@@ -1,0 +1,22 @@
+#!/bin/bash
+# Birdy Wi-Fi fallback: if no known Wi-Fi connects, make our own. Go back to known Wi-Fi when nobody is using ours.
+AP=birdy-hotspot; DEV=wlan0; NM=${NM:-nmcli}; T=${T:-1}     # T scales the waits, for testing
+log(){ echo "$*"; }
+active(){ $NM -t -f NAME,DEVICE,STATE con show --active | awk -F: -v d=$DEV '$(NF-1)==d && $NF=="activated"{sub(":"d":activated$","");print;exit}'; }
+nap(){ sleep "$(awk "BEGIN{print $1*$T}")"; }
+inuse(){ [ -n "$(ss -Htn state established '( sport = :8080 or sport = :22 )' src 10.42.0.1 2>/dev/null)" ] && return 0
+  for ip in $(ip neigh show dev $DEV 2>/dev/null | awk '/^10\.42\.0\./{print $1}'); do ping -c1 -W1 "$ip" >/dev/null 2>&1 && return 0; done; return 1; }
+known(){ $NM -t -f NAME,TYPE con show | sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' | grep -vx "$AP"; }
+home(){ $NM dev wifi rescan ifname $DEV >/dev/null 2>&1; nap 5
+  while read -r c; do $NM --wait 25 con up id "$c" ifname $DEV >/dev/null 2>&1 </dev/null && { log "joined $c"; return 0; }; done < <(known); return 1; }
+hotspot(){ $NM --wait 30 con up id $AP ifname $DEV >/dev/null 2>&1 </dev/null && log "own Wi-Fi is on" || { log "could not start own Wi-Fi"; return 1; }; }
+if [ "$1" = test ]; then                                    # own Wi-Fi for 3 minutes, then back
+  hotspot; sleep 180; home || hotspot; exit; fi
+miss=0
+while [ -z "$ROUNDS" ] || [ $((ROUNDS--)) -gt 0 ]; do
+  a=$(active)
+  if [ "$a" = $AP ]; then miss=0; nap 300
+    if [ "$(active)" = $AP ] && ! inuse; then log "nobody on our Wi-Fi, looking for a known one"; $NM con down id $AP >/dev/null 2>&1; home || hotspot; fi
+  elif [ -n "$a" ]; then miss=0; nap 10
+  else miss=$((miss+1)); [ $miss -ge 5 ] && { log "no known Wi-Fi"; home || hotspot; miss=0; }; nap 10; fi
+done

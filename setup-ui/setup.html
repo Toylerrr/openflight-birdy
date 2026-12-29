@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birdy putting setup</title>
+<style>
+:root{color-scheme:dark;--bg:#14171a;--card:#1d2226;--line:#323a40;--text:#eef1f2;--dim:#a3adb3;--ok:#5fd08a;--bad:#ffb454}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:12px;display:grid;gap:14px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 330px;align-items:start}h1,.msg{grid-column:1/-1}}
+h1{font-size:20px;margin:4px 0 0}h2{font-size:16px;margin:0 0 6px}
+canvas{width:100%;display:block;border-radius:8px;background:#000;touch-action:manipulation;cursor:crosshair}
+.hint{color:var(--dim);margin:8px 2px 0;font-size:15px}.side{display:grid;gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+ul{list-style:none;margin:0;padding:0}li{padding:9px 0;border-top:1px solid var(--line)}li:first-child{border:0}
+li b{display:flex;justify-content:space-between;gap:8px}li span{color:var(--dim);font-size:15px}
+.ok b em{color:var(--ok)}.bad b em{color:var(--bad)}em{font-style:normal;font-weight:600}
+label{display:block;margin-top:10px}label output{float:right;color:var(--dim)}input[type=range]{width:100%;height:32px;accent-color:var(--ok)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button{flex:1;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#2a3136;color:var(--text);font:inherit;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--ok);color:var(--ok)}button:focus-visible,input:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+.msg{color:var(--bad);margin:0}.msg:empty{display:none}
+</style></head><body><main>
+<h1>Birdy putting setup</h1><p class="msg" id="msg" role="status">Starting the camera…</p>
+<div><canvas id="c" width="1280" height="800" aria-label="Live camera view. Tap the ball to mark it."></canvas>
+<p class="hint" id="hint">Tap the ball in the picture.</p></div>
+<div class="side">
+<section><h2>Checks</h2><ul id="checks"></ul></section>
+<section><h2>Ball marker</h2>
+<label>Ball size <output id="ro"></output><input id="r" type="range" min="5" max="60" step="0.5" value="17"></label>
+<div class="row"><button id="dir"></button><button id="clear">Clear marker</button></div></section>
+<section><h2>Camera</h2>
+<label>Exposure <output id="eo"></output><input id="e" type="range" min="100" max="2000" step="50"></label>
+<label>Gain <output id="go"></output><input id="g" type="range" min="1" max="15.9" step="0.1"></label>
+<div class="row"><button id="flip">Rotate 180°</button><button id="boost" aria-pressed="false">Brighten view</button></div>
+<p class="hint">Brighten view only changes this screen, not the recording.</p></section>
+</div></main>
+<script>
+const $=i=>document.getElementById(i),c=$("c"),x=c.getContext("2d"),W=640,H=400,BALL=42.67;
+const off=new OffscreenCanvas(W,H),ox=off.getContext("2d",{willReadFrequently:true});
+let ball=null,ltr=localStorage.dir!=="rtl",boost=false,set={exp:500,gain:8,flip:false},gray=null,best=0,lastCheck=0;
+function sample(g,px,py){const i=Math.floor(px),j=Math.floor(py);if(i<0||j<0||i>=W-1||j>=H-1)return null;const a=px-i,b=py-j,k=j*W+i;
+ return (g[k]*(1-a)+g[k+1]*a)*(1-b)+(g[k+W]*(1-a)+g[k+W+1]*a)*b}
+// Look outward from a point inside the ball for the bright-to-dark edge, then fit a circle to those edges.
+function fitBall(g,cx,cy){
+ for(let pass=0;pass<3;pass++){const pts=[];
+  for(let k=0;k<72;k++){const t=k*Math.PI/36,dx=Math.cos(t),dy=Math.sin(t);let bd=0,br=0;
+   for(let r=4;r<65;r++){const a=sample(g,cx+dx*(r-1.5),cy+dy*(r-1.5)),b=sample(g,cx+dx*(r+1.5),cy+dy*(r+1.5));if(a===null||b===null)break;if(a-b>bd){bd=a-b;br=r}}
+   if(bd>10)pts.push([cx+dx*br,cy+dy*br,br])}
+  if(pts.length<30)return null;
+  const rs=pts.map(p=>p[2]).sort((a,b)=>a-b),m=rs[rs.length>>1];
+  let use=pass?pts.filter(p=>Math.abs(p[2]-m)<Math.max(2,m*.15)):pts.filter(p=>Math.abs(p[2]-m)<m*.6);
+  if(use.length<30)return null;
+  let mx=0,my=0;for(const p of use){mx+=p[0];my+=p[1]}mx/=use.length;my/=use.length;
+  let uu=0,vv=0,uv=0,a=0,b=0;for(const p of use){const u=p[0]-mx,v=p[1]-my,z=u*u+v*v;uu+=u*u;vv+=v*v;uv+=u*v;a+=u*z/2;b+=v*z/2}
+  const D=uu*vv-uv*uv;if(Math.abs(D)<1e-6)return null;
+  const u=(a*vv-b*uv)/D,v=(b*uu-a*uv)/D;cx=mx+u;cy=my+v;
+  if(pass===2){const r=Math.sqrt(u*u+v*v+(uu+vv)/use.length);
+   const good=use.filter(p=>Math.abs(Math.hypot(p[0]-cx,p[1]-cy)-r)<1.5).length;
+   return good>=40&&r>=5&&r<=60?{x:cx,y:cy,r,auto:true,score:good+r}:null}}
+}
+// Try several starting points so a line drawn on the ball can't fool the fit; keep the most complete circle.
+function findBall(g,px,py,step){let b=null;for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
+ const f=fitBall(g,px+i*step,py+j*step);if(f&&Math.hypot(f.x-px,f.y-py)<f.r*1.3&&(!b||f.score>b.score))b=f}return b}
+function stats(g,b){let n=0,s=0,hot=0;const v=[];const R=b.r*.8;
+ for(let j=Math.max(1,Math.ceil(b.y-R));j<=Math.min(H-2,b.y+R);j++)for(let i=Math.max(1,Math.ceil(b.x-R));i<=Math.min(W-2,b.x+R);i++)
+  if(Math.hypot(i-b.x,j-b.y)<=R){const q=g[j*W+i];v.push(q);s+=q;n++;if(q>=250)hot++}
+ // Edge sharpness: steepest step across the ball's rim relative to its contrast, averaged round the rim.
+ let e=0,m=0;for(let k=0;k<72;k++){const t=k*Math.PI/36,dx=Math.cos(t),dy=Math.sin(t);let hi=0,lo=255,st=0,p=null;
+  for(let r=b.r-6;r<=b.r+6;r+=.5){const q=sample(g,b.x+dx*r,b.y+dy*r);if(q===null)break;hi=Math.max(hi,q);lo=Math.min(lo,q);if(p!==null)st=Math.max(st,p-q);p=q}
+  if(hi-lo>15){e+=st*2/(hi-lo);m++}}
+ return{mean:n?s/n:0,hot:n?hot/n:0,sharp:m>20?e/m*100:0}}
+function item(ok,name,val,tip){return`<li class="${ok?"ok":"bad"}"><b>${name}<em>${ok?"✓":"Adjust:"} ${val}</em></b><span>${tip}</span></li>`}
+function checks(){
+ if(!gray)return;if(!ball){$("checks").innerHTML="<li><span>Tap the ball to see distance, position, light and focus.</span></li>";return}
+ const wide=W/(2*ball.r/BALL)/10,s=stats(gray,ball),fx=ball.x/W*100,from=ltr?fx:100-fx,fy=ball.y/H*100;best=Math.max(best,s.sharp);
+ const h=[];
+ h.push(item(wide>=60&&wide<=100,"Distance",`${wide.toFixed(0)} cm wide`,wide<60?"Move Birdy back. Aim for 60–100 cm.":wide>100?"Move Birdy closer. Aim for 60–100 cm.":"Good view width at the ball."));
+ h.push(item(from>=10&&from<=30,"Start position",`${from.toFixed(0)}% in`,from>=10&&from<=30?"Room for the putter behind and the roll ahead.":`Put the ball in the shaded band on the ${ltr?"left":"right"}.`));
+ h.push(item(fy>=45&&fy<=80,"Height",`${fy.toFixed(0)}% down`,fy<45?"Aim the camera up a little less: ball is too high.":fy>80?"Aim the camera down a little: ball is too low.":"Good height in the picture."));
+ h.push(item(s.mean>=90&&s.mean<=225&&s.hot<.05,"Light",`${s.mean.toFixed(0)} / 255`,s.mean<90?"Too dark. Add light first, then raise gain.":s.mean>225||s.hot>=.05?"Too bright. Lower gain or exposure.":"Good brightness on the ball."));
+ const near=best>0&&s.sharp>=best*.9;
+ h.push(`<li><b>Focus<em>${s.sharp.toFixed(0)} (best ${best.toFixed(0)})</em></b><span>${near?"At the best seen so far. Turn the lens slowly both ways to confirm.":"Turn the lens slowly until this is back near its best."}</span></li>`);
+ $("checks").innerHTML=h.join("")}
+function draw(){
+ x.drawImage(off,0,0,1280,800);c.style.filter=boost?"brightness(3)":"none";
+ x.fillStyle="rgba(95,208,138,.13)";x.fillRect((ltr?.1:.7)*1280,.45*800,.2*1280,.35*800);
+ x.strokeStyle="rgba(255,255,255,.45)";x.lineWidth=2;x.setLineDash([10,10]);x.beginPath();
+ const gy=ball?(ball.y+ball.r)*2:.66*800;x.moveTo(0,gy);x.lineTo(1280,gy);x.moveTo(640,0);x.lineTo(640,800);x.stroke();x.setLineDash([]);
+ if(ball){x.strokeStyle=ball.auto?"#5fd08a":"#ffb454";x.lineWidth=4;x.beginPath();x.arc(ball.x*2,ball.y*2,ball.r*2,0,7);x.stroke();
+  const d=ltr?1:-1,sx=(ball.x+d*(ball.r+10))*2,y=ball.y*2;x.beginPath();x.moveTo(sx,y);x.lineTo(sx+d*110,y);x.lineTo(sx+d*92,y-14);x.moveTo(sx+d*110,y);x.lineTo(sx+d*92,y+14);x.stroke()}}
+function ui(){$("dir").textContent=ltr?"Ball rolls right →":"← Ball rolls left";$("eo").textContent=set.exp+" µs";$("go").textContent=(+set.gain).toFixed(1)+"x";
+ $("e").value=set.exp;$("g").value=set.gain;$("flip").setAttribute("aria-pressed",set.flip);$("boost").setAttribute("aria-pressed",boost);
+ if(ball)$("r").value=ball.r;$("ro").textContent=ball?(ball.r*2).toFixed(0)+" px wide":"";
+ $("hint").textContent=!ball?"Tap the ball in the picture.":ball.auto?"Ball found and followed. Line the dashed level line up with the mat.":"Couldn't find a clear ball edge, so the marker stays where you tapped. Set its size with the slider."}
+let ctl=0;async function send(){clearTimeout(ctl);ctl=setTimeout(async()=>{try{const r=await fetch("/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(set)});if(r.ok){set=await r.json();ui()}}catch{}},150)}
+c.onclick=ev=>{if(!gray)return;const b=c.getBoundingClientRect(),px=(ev.clientX-b.left)/b.width*W,py=(ev.clientY-b.top)/b.height*H;
+ ball=findBall(gray,px,py,4)||{x:px,y:py,r:+$("r").value,auto:false};best=0;ui();checks();draw()};
+$("r").oninput=e=>{if(ball){ball.r=+e.target.value;ball.auto=false;ball.lock=true;ui()}};
+$("dir").onclick=()=>{ltr=!ltr;localStorage.dir=ltr?"ltr":"rtl";ui()};$("clear").onclick=()=>{ball=null;best=0;ui();checks()};
+$("e").oninput=e=>{set.exp=+e.target.value;ui();send()};$("g").oninput=e=>{set.gain=+e.target.value;ui();send()};
+$("flip").onclick=()=>{set.flip=!set.flip;ball=null;best=0;ui();send()};$("boost").onclick=()=>{boost=!boost;ui()};
+async function loop(){for(;;){
+ if(document.hidden){await new Promise(r=>setTimeout(r,500));continue}
+ try{const r=await fetch("/frame.jpg",{signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error(await r.text());
+  const im=await createImageBitmap(await r.blob());ox.drawImage(im,0,0);im.close();const d=ox.getImageData(0,0,W,H).data;
+  gray=gray||new Uint8Array(W*H);for(let i=0;i<W*H;i++)gray[i]=d[i*4];$("msg").textContent="";
+  if(ball&&!ball.lock){const f=findBall(gray,ball.x,ball.y,3);if(f&&(!ball.auto||Math.abs(f.r-ball.r)<ball.r*.35)){const was=ball.auto;ball=f;if(!was)ui()}}
+  draw();if(performance.now()-lastCheck>300){lastCheck=performance.now();checks()}
+ }catch(e){$("msg").textContent=/busy|starting/i.test(e.message)?e.message+". Retrying…":"Lost contact with Birdy. Retrying…";await new Promise(r=>setTimeout(r,1000))}}}
+fetch("/settings").then(r=>r.json()).then(s=>{set=s;ui()}).catch(()=>{});ui();checks();loop();
+</script></body></html>

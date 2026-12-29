@@ -1,0 +1,21 @@
+# Test recordings and pictures: they show the inside of a home. Keep them private.
+results/
+*.npz
+*.raw
+*.pgm
+
+# Made on the Pi
+putt-ui/lib/
+putt-ui/puttcap
+*.so
+*.log
+*.log.old
+aim.json
+settings.json
+
+# Leftovers
+__pycache__/
+*.pyc
+*.bak
+*.lock
+.~*
