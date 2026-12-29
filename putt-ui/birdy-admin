@@ -1,0 +1,330 @@
+#!/usr/bin/python3 -I
+"""Birdy's root helper, installed as /usr/local/sbin/birdy-admin by install-admin.sh.
+
+Birdy's normal user may run this one file as root, so it takes only the fixed commands below, checks every value itself,
+never uses a shell and never touches the repository folder, which that user can write to.
+Values come in as JSON on stdin and answers go out as JSON lines, so passwords never show in the process list or logs."""
+import hashlib, json, os, re, signal, subprocess, sys, time, uuid
+try: import fcntl
+except ImportError: fcntl = None                               # only when the tests run on Windows
+
+DEV, AP = "wlan0", "birdy-hotspot"
+RUN = "/run/birdy-wifi"                                        # root's own folder; birdy-wifi uses the same lock
+KEYFILES = "/etc/NetworkManager/system-connections"
+NM, NMP = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "LANGUAGE": "C"}
+CONNECT_S, LOOK_S = 45, 5
+now, sleep = time.monotonic, time.sleep
+
+
+class Refused(Exception):
+    def __init__(self, code, message): self.code, self.message = code, message; super().__init__(code)
+
+
+# --- talking to NetworkManager -------------------------------------------------------------------------------------
+def run(cmd, timeout):
+    try: p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env=ENV)
+    except subprocess.TimeoutExpired: return 3, "", "timeout"
+    except OSError: return 127, "", "missing"
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def nmcli(*a, timeout=20): return run(["nmcli", *a], timeout)
+
+
+def bus(path, iface, member):
+    code, out, _ = run(["busctl", "--json=short", "call", NM, path, iface, member], 10)
+    if code: raise Refused("failed", "Birdy's network service isn't answering.")
+    return json.loads(out)["data"][0]
+
+
+def plain(v): return {k: x["data"] for k, x in v.items()}
+
+
+def objects():
+    """Everything NetworkManager knows, as {path: {interface: {name: value}}}."""
+    return {p: {i[len(NM) + 1:]: plain(v) for i, v in d.items() if i.startswith(NM + ".")} for p, d in bus("/org/freedesktop", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects").items()}
+
+
+def settings(path):
+    try: return {k: plain(v) for k, v in bus(path, NM + ".Settings.Connection", "GetSettings").items()}
+    except Refused: return {}                                  # deleted a moment ago
+
+
+class View:
+    """One look at the network: saved Wi-Fi networks, and what wlan0 is doing."""
+    def __init__(self):
+        o = objects(); self.o = o; self.saved = []; self.hotspot = None; self.wired = False
+        for p, d in o.items():
+            if "Settings.Connection" not in d: continue
+            s = settings(p); w = s.get("802-11-wireless"); c = s.get("connection", {})
+            if not w or not w.get("ssid"): continue
+            e = {"path": p, "uuid": c.get("uuid"), "id": c.get("id"), "ssid": bytes(w["ssid"]), "priority": c.get("autoconnect-priority", 0), "last": c.get("timestamp", 0)}
+            if e["id"] == AP: self.hotspot = e
+            elif w.get("mode", "infrastructure") == "infrastructure": self.saved.append(e)
+        self.saved.sort(key=lambda e: (-e["priority"], not ours(e), -e["last"]))
+        self.state, self.active, self.signal, self.aps, self.addr = 0, None, None, [], False
+        for p, d in o.items():
+            dev = d.get("Device")
+            if not dev: continue
+            ip = o.get(dev.get("Ip4Config"), {}).get("IP4Config", {}).get("AddressData", [])
+            ip = [a for a in ip if not a["address"]["data"].startswith("169.254.")]
+            if "Device.Wired" in d and dev["DeviceType"] == 1 and dev["State"] == 100 and ip: self.wired = True
+            if dev["Interface"] == DEV and "Device.Wireless" in d:
+                w = d["Device.Wireless"]; self.state = dev["State"]; self.addr = bool(ip); self.lastscan = w.get("LastScan", -1)
+                conn = o.get(dev["ActiveConnection"], {}).get("Connection.Active", {}).get("Connection")
+                if self.state >= 40: self.active = next((e for e in self.saved + [self.hotspot] if e and e["path"] == conn), None)      # 40 = has begun connecting
+                self.aps = [o[a]["AccessPoint"] for a in w["AccessPoints"] if a in o]
+                self.signal = o.get(w["ActiveAccessPoint"], {}).get("AccessPoint", {}).get("Strength")
+    @property
+    def up(self): return self.active if self.state == 100 else None
+    @property
+    def on_hotspot(self): return bool(self.active and self.active is self.hotspot)
+    def find(self, ssid): return sorted((e for e in self.saved if e["ssid"] == ssid), key=lambda e: not ours(e))      # the newest password first
+    def hotspot_ssid(self): return self.hotspot["ssid"] if self.hotspot else b"Birdy"
+
+
+def ours(e): return e["uuid"] == made_uuid(e["ssid"])
+def made_uuid(ssid): return str(uuid.uuid5(uuid.UUID("6f1b7a52-5a1e-4b0e-9d7e-2b1d5be0c0de"), ssid.hex()))
+def keyfile(ssid): return os.path.join(KEYFILES, "birdy-wifi-%s.nmconnection" % hashlib.sha256(ssid).hexdigest()[:16])
+
+
+# --- checking what we were given -----------------------------------------------------------------------------------
+def text_ssid(v):
+    try: b = v.encode() if isinstance(v, str) else b""
+    except UnicodeEncodeError: b = b""
+    if not 1 <= len(b) <= 32: raise Refused("bad_request", "The network name must be 1 to 32 bytes long.")
+    return b
+
+
+def number(v, lo, hi, what):
+    if type(v) is not int or not lo <= v <= hi: raise Refused("bad_request", "%s must be a whole number from %d to %d." % (what, lo, hi))
+    return v
+
+
+def wifi_password(v):
+    if v is None or isinstance(v, str) and (re.fullmatch(r"[ -~]{8,63}", v) or re.fullmatch(r"[0-9A-Fa-f]{64}", v)): return v
+    raise Refused("bad_request", "The Wi-Fi password must be 8 to 63 plain characters, or empty for an open network.")
+
+
+def fields(d, need, may=()):
+    if not isinstance(d, dict) or not set(need) <= set(d): raise Refused("bad_request", "Something is missing from the request.")
+
+
+# --- commands ------------------------------------------------------------------------------------------------------
+def prune(v):
+    """A network saved again while it was in use keeps its old entry until it is no longer in use. Remove those now."""
+    for e in list(v.saved):
+        if not ours(e) and e is not v.active and any(ours(x) for x in v.find(e["ssid"])) and not nmcli("con", "delete", "uuid", e["uuid"])[0]: v.saved.remove(e)
+
+
+def shown(b): return b.decode("utf-8", "replace")
+
+
+def read_job():
+    try:
+        with open(os.path.join(RUN, "job.json"), encoding="utf-8") as f: return json.load(f)
+    except (OSError, ValueError): return None
+
+
+def cmd_status(_):
+    v = View(); prune(v); a = v.up; nets = []
+    for e in v.saved:
+        if shown(e["ssid"]) not in [n["ssid"] for n in nets]: nets.append({"ssid": shown(e["ssid"]), "priority": e["priority"]})
+    mode = "none" if not a else "hotspot" if v.on_hotspot else "client"
+    return {"mode": mode, "ssid": shown(a["ssid"]) if a else None, "signal": v.signal if mode == "client" else None, "wired": v.wired, "networks": nets,
+            "job": read_job(), "locked": locked(), "hotspot": shown(v.hotspot_ssid())}
+
+
+def iw_scan():
+    """NetworkManager can't look around while Birdy runs its own Wi-Fi, but the radio can. None if that doesn't work here."""
+    code, out, _ = run(["iw", "dev", DEV, "scan", "ap-force"], 12)
+    if code: return None
+    found = []
+    for part in re.split(r"(?m)^BSS ", out)[1:]:
+        s = re.search(r"(?m)^\tSSID: (.*)$", part); g = re.search(r"signal: (-?\d+)", part)
+        if not s: continue
+        name = re.sub(rb"\\x([0-9a-f]{2})|\\\\", lambda m: bytes.fromhex(m[1].decode()) if m[1] else b"\\", s[1].encode())
+        found.append((name, max(0, min(100, 2 * (int(g[1]) + 100))) if g else 0, "Privacy" in part or "RSN:" in part or "WPA:" in part))
+    return found
+
+
+def look(limit):
+    """Look around now: [(name, signal, secure)], or None if Birdy can't look while on its own Wi-Fi."""
+    v = View()
+    if v.on_hotspot: return iw_scan()
+    was = v.lastscan; t0 = time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else 0; end = now() + limit
+    nmcli("dev", "wifi", "rescan", "ifname", DEV, timeout=limit)
+    while now() < end:
+        v = View()
+        if v.lastscan != was: sleep(.3); v = View(); break
+        sleep(.5)
+    fresh = [a for a in v.aps if a.get("LastSeen", -1) >= t0 - 15 or v.up and v.signal is not None and bytes(a["Ssid"]) == v.up["ssid"]]
+    return [(bytes(a["Ssid"]), a["Strength"], bool(a["Flags"] & 1 or a["WpaFlags"] or a["RsnFlags"])) for a in fresh]
+
+
+def cmd_scan(_):
+    best = {}; own = View().hotspot_ssid()
+    for name, sig, secure in look(11) or []:
+        try: s = name.decode()
+        except UnicodeDecodeError: continue
+        if s.strip("\0") and name != own and (s not in best or sig > best[s]["signal"]): best[s] = {"ssid": s, "signal": sig, "secure": secure}
+    return {"networks": sorted(best.values(), key=lambda n: -n["signal"])}
+
+
+def cmd_save(d):
+    fields(d, ("ssid", "password")); ssid = text_ssid(d["ssid"]); pw = wifi_password(d["password"]); pr = number(d.get("priority", 0), -100, 100, "The priority")
+    v = View()
+    if ssid in (v.hotspot_ssid(), b"Birdy"): raise Refused("bad_request", "That is the name of Birdy's own Wi-Fi.")
+    # The name goes in as byte numbers, so nothing in it can be read as part of the file.
+    body = "[connection]\nid=birdy-wifi-%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=true\nautoconnect-priority=%d\nautoconnect-retries=0\n\n[wifi]\nmode=infrastructure\nssid=%s\n" % (
+        hashlib.sha256(ssid).hexdigest()[:16], made_uuid(ssid), DEV, pr, "".join("%d;" % b for b in ssid))
+    if pw is not None: body += "\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n" % pw.replace("\\", "\\\\").replace(" ", "\\s")
+    body += "\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n"
+    path = keyfile(ssid); tmp = os.path.join(KEYFILES, ".birdy-wifi.%d" % os.getpid())
+    old = open(path, "rb").read() if os.path.exists(path) else None
+
+    def put(data):
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+    put(body.encode()); nmcli("con", "load", path); v = View()
+    if not any(ours(e) for e in v.find(ssid)):
+        if old is None: os.unlink(path)
+        else: put(old); nmcli("con", "load", path)
+        raise Refused("failed", "Birdy couldn't save that network.")
+    prune(v); return {"ok": True}
+
+
+def cmd_forget(d):
+    fields(d, ("ssid",)); ssid = text_ssid(d["ssid"]); v = View(); hit = v.find(ssid)
+    if not hit: raise Refused("not_found", "That network isn't saved.")
+    if v.active and v.active["ssid"] == ssid and not v.on_hotspot: raise Refused("in_use", "Birdy is using that network now.")
+    for e in hit:
+        if nmcli("con", "delete", "uuid", e["uuid"])[0]: raise Refused("failed", "Birdy couldn't forget that network.")
+    return {"ok": True}
+
+
+# --- joining -------------------------------------------------------------------------------------------------------
+_lock = None
+
+
+def take_lock(wait=0):
+    """The same lock birdy-wifi takes before it switches networks. Held until this program ends, however it ends."""
+    global _lock
+    os.makedirs(RUN, 0o755, exist_ok=True)
+    f = open(os.path.join(RUN, "lock"), "a"); end = now() + wait
+    while fcntl:
+        try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+        except OSError:
+            if now() >= end: f.close(); return False
+            sleep(.5)
+    _lock = f; return True
+
+
+def locked():
+    global _lock
+    if _lock: return False
+    if not take_lock(): return True
+    _lock.close(); _lock = None; return False
+
+
+def tell(o):
+    try: print(json.dumps(o), flush=True)
+    except OSError: pass                                       # the admin service went away; keep going so Birdy is never left without Wi-Fi
+
+
+def job(ssid, state, error=None, message=""):
+    j = {"ssid": shown(ssid), "state": state, "error": error, "message": message}; tmp = os.path.join(RUN, "job.new")
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(j, f)
+    os.chmod(tmp, 0o644); os.replace(tmp, os.path.join(RUN, "job.json")); tell(j)
+
+
+def connect(e):
+    """Switch to a saved network and wait for an address. None if it worked, otherwise what went wrong."""
+    end = now() + CONNECT_S
+    code, _, err = nmcli("--wait", str(CONNECT_S), "con", "up", "uuid", e["uuid"], "ifname", DEV, timeout=CONNECT_S + 5); v = View()
+    if not code:
+        while True:
+            if v.up and v.up["ssid"] == e["ssid"] and v.addr: return None
+            if now() >= end: return "no_address"
+            sleep(1); v = View()
+    if re.search(r"[Ss]ecrets|password|supplicant (disconnected|failed)", err): return "wrong_password"
+    if re.search(r"could not be found|not find|No suitable|not available", err): return "out_of_range"
+    if "IP config" in err or "DHCP" in err or code == 3 and v.active and v.active["ssid"] == e["ssid"] and v.state >= 70: return "no_address"
+    return "other"
+
+
+def go_back(prev, failed=None):
+    """The network Birdy had, then any other known one, then its own Wi-Fi. Returns where it ended up."""
+    v = View(); order = [e for e in v.saved + [v.hotspot] if e and prev and e["uuid"] == prev["uuid"]]
+    if v.up and v.addr and (not prev or v.up["uuid"] == prev["uuid"]): return v.up
+    for e in order:
+        if not connect(e): return e
+    seen = {n for n, _, _ in look(8) or []}                    # networks in range first; the rest could only waste time
+    for e in v.saved:
+        if e["ssid"] in seen and e["ssid"] != failed and e not in order and not connect(e): return e
+    if v.hotspot and v.hotspot not in order and not connect(v.hotspot): return v.hotspot
+    v = View(); return v.up
+
+
+WHY = {"out_of_range": "Birdy couldn't find that network.", "wrong_password": "The Wi-Fi password didn't work.", "no_address": "The network didn't give Birdy an address.", "other": "Birdy couldn't join that network."}
+
+
+def cmd_join(d):
+    fields(d, ("ssid",)); ssid = text_ssid(d["ssid"]); wait = number(d.get("wait_s", 0), 0, 300, "The wait"); end = now() + wait
+    if not View().find(ssid): raise Refused("not_found", "That network isn't saved.")
+    job(ssid, "waiting")
+    if not take_lock(120): job(ssid, "failed", "other", "Birdy was busy changing networks. Try again."); return
+    prev = None
+    try:
+        while True:
+            t = now(); v = View(); hit = v.find(ssid); prev = v.up or prev
+            if v.up and v.addr and not v.on_hotspot and v.up["ssid"] == ssid: return job(ssid, "joined")
+            if not hit: return job(ssid, "failed", "other", "That network was forgotten.")
+            seen = look(LOOK_S)
+            if seen and any(n == ssid for n, _, _ in seen): break
+            if now() >= end:
+                if seen is None or v.on_hotspot: break         # can't be sure from its own Wi-Fi, so try once
+                if not View().up: go_back(prev)
+                return job(ssid, "failed", "out_of_range", WHY["out_of_range"])
+            sleep(max(.2, min(LOOK_S - (now() - t), end - now())))
+        job(ssid, "joining"); why = connect(next(e for e in View().find(ssid)))
+        if not why: prune(View()); return job(ssid, "joined")
+        at = go_back(prev, ssid); where = " Birdy is on its own Wi-Fi, %s." % shown(at["ssid"]) if at and at["id"] == AP else " Birdy is on %s." % shown(at["ssid"]) if at else ""
+        job(ssid, "failed", why, WHY[why] + where)
+    except Exception as e:                                     # never leave Birdy without a network because of a slip in here
+        print("join:", type(e).__name__, file=sys.stderr)
+        try: go_back(prev)
+        finally: job(ssid, "failed", "other", WHY["other"])
+
+
+def systemctl(*a):
+    if run(["systemctl", *a], 90)[0]: raise Refused("failed", "Birdy's system didn't accept that.")
+    return {"ok": True}
+
+
+COMMANDS = {"restart": lambda _: systemctl("reboot"), "shutdown": lambda _: systemctl("poweroff"), "restart-services": lambda _: systemctl("restart", "birdy-page.service", "birdy-admin.service"),
+            "wifi-status": cmd_status, "wifi-scan": cmd_scan, "wifi-save": cmd_save, "wifi-join": cmd_join, "wifi-forget": cmd_forget}
+TAKES = ("wifi-save", "wifi-join", "wifi-forget")
+
+
+def main(argv, stdin):
+    try:
+        if len(argv) != 1 or argv[0] not in COMMANDS: raise Refused("bad_request", "Unknown command.")
+        d = None
+        if argv[0] in TAKES:
+            raw = stdin.read(4097)
+            try: d = json.loads(raw) if len(raw) <= 4096 else None
+            except (ValueError, RecursionError): d = None
+        if argv[0] != "wifi-join" and argv[0] != "restart-services" and hasattr(signal, "alarm"): signal.alarm(60)
+        r = COMMANDS[argv[0]](d)
+        if r is not None: tell(r)
+        return 0
+    except Refused as e: tell({"error": e.code, "message": e.message}); return 1
+    except Exception as e:
+        print("birdy-admin %s: %s" % (argv[0], type(e).__name__), file=sys.stderr)      # the kind of error only: its text could hold a password
+        tell({"error": "failed", "message": "Something went wrong on Birdy."}); return 1
+
+
+if __name__ == "__main__": os.umask(0o077); sys.exit(main(sys.argv[1:], sys.stdin.buffer))
