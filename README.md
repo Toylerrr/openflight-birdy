@@ -34,9 +34,9 @@ Everything runs on the Raspberry Pi. The phone or computer only shows the page.
 - Raspberry Pi 3 B+
 - InnoMaker OV9281 camera (mono, global shutter)
 - The printed case in `case/STLs/`
-- The floor marker: `marker/birdy_floor_marker_small.pdf` on paper, or the two-color 3D print (`birdy_marker_white.stl` and `birdy_marker_black.stl`, loaded together as one object)
+- The floor marker: `marker/birdy_floor_marker.pdf` on paper, or the two-color 3D print (`birdy_marker_white.stl` and `birdy_marker_black.stl`, loaded together as one object)
 
-Print the marker at 100% scale. **Its black square must measure 100 mm.** The larger `marker/birdy_floor_marker.pdf` is an earlier size, and the software doesn't support it.
+Print the marker at 100% scale. **Its black square must measure 100 mm.**
 
 ## Setup
 
@@ -92,10 +92,8 @@ Good, even light helps more than any setting.
 | `putt-ui/track.py`, `ballfit.c` | Finding and following the ball |
 | `putt-ui/aim.py` | Lens correction, direction, speed along the floor, roll estimate |
 | `putt-ui/birdy-wifi`, `install-hotspot.sh` | Birdy's own Wi-Fi |
-| `putt-ui/birdy-portal*`, `install-portal.sh` | Unused: opens the page by itself on joining that Wi-Fi. Never tried with a real phone. |
 | `putt-ui/sim.py`, `e2e.py` | Simulated camera, and a full test that runs on the Pi |
 | `putt-ui/aimtest.py`, `curvetest.py`, `lenstest.py` | Direction and speed tests that run on any computer with NumPy and OpenCV |
-| `setup-ui/` | The first version of the page, for placing the camera only |
 | `case/` | The case design, printed parts and reference models |
 | `marker/` | Floor marker, to print on paper or in 3D |
 | `docs/WRITEUP.md` | How it was built, test results and known limits |
