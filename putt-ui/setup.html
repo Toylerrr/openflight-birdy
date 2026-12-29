@@ -45,6 +45,8 @@ button[aria-pressed=true]{border-color:var(--ok);color:var(--ok)}button:focus-vi
 <label>Gain <output id="go"></output><input id="g" type="range" min="1" max="15.9" step="0.1"></label>
 <div class="row"><button id="autob">Auto brightness</button></div><p class="hint" id="ahint"></p><div class="row"><button id="flip">Rotate 180°</button><button id="boost" aria-pressed="false">Brighten view</button></div>
 <p class="hint">Brighten view only changes this screen, not the recording.</p></section>
+<section id="mng" hidden><h2>Birdy settings</h2><p class="hint" style="margin-top:0">Wi-Fi, updates, restart and shut down. The first time, your browser warns that the page isn't private. That's expected, because Birdy makes its own certificate. Choose to continue.</p>
+<p style="margin:10px 0 0"><a id="mlink" style="color:var(--ok)">Open Birdy settings</a></p></section>
 </div></main>
 <script>
 const $=i=>document.getElementById(i),c=$("c"),x=c.getContext("2d"),W=640,H=400,BALL=42.67;
@@ -169,5 +171,6 @@ async function loop(){for(;;){
   if(ball&&!ball.lock){const f=findBall(gray,ball.x,ball.y,3);if(f&&(!ball.auto||Math.abs(f.r-ball.r)<ball.r*.35)){const was=ball.auto;ball=f;if(!was)ui()}}
   draw();if(performance.now()-lastCheck>300){lastCheck=performance.now();checks()}
  }catch(e){$("msg").textContent=/busy|starting/i.test(e.message)?e.message+". Retrying…":"Lost contact with Birdy. Retrying…";await new Promise(r=>setTimeout(r,1000))}}}
+fetch("/api/v1/info").then(r=>r.ok?r.json():null).then(i=>{if(i){$("mlink").href=`https://${location.hostname}:${i.admin_port}/`;$("mng").hidden=false}}).catch(()=>{});
 fetch("/settings").then(r=>r.json()).then(s=>{set=s;ltr=s.ltr;ui()}).catch(()=>{});ui();aui();checks();loop();putts();
 </script></body></html>

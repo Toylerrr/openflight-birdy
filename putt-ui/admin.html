@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birdy settings</title>
+<style>
+:root{color-scheme:dark;--bg:#14171a;--card:#1d2226;--line:#323a40;--text:#eef1f2;--dim:#a3adb3;--ok:#5fd08a;--bad:#ffb454}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:12px;display:grid;gap:14px}h1{font-size:20px;margin:4px 0 0}h2{font-size:16px;margin:0 0 6px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}[hidden]{display:none!important}
+.hint{color:var(--dim);margin:8px 0 0;font-size:15px}p{margin:0}.msg{color:var(--bad);margin:8px 0 0}.msg:empty{display:none}
+label{display:block;margin-top:10px}input{display:block;width:100%;margin-top:4px;background:#2a3136;color:var(--text);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:6px 10px;font:inherit}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}button{flex:1;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#2a3136;color:var(--text);font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--ok);outline-offset:2px}a{color:var(--ok)}
+ul{list-style:none;margin:6px 0 0;padding:0}li{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line)}li span{flex:1;overflow-wrap:anywhere}li small{color:var(--dim);display:block}li button{flex:none}
+h3{font-size:15px;margin:14px 0 0;color:var(--dim);font-weight:600}
+</style></head><body data-password=""><main>
+<h1>Birdy settings</h1><p><a id="back">Back to putting</a></p>
+<section id="gate" hidden><h2 id="gt"></h2><p class="hint" id="gh"></p>
+<form id="gf"><label>Password<input id="gp" type="password" minlength="8" maxlength="200" required></label><div class="row"><button id="gb"></button></div></form><p class="msg" id="gm" role="alert"></p></section>
+<div id="app" hidden style="display:grid;gap:14px">
+<section><h2>Wi-Fi</h2><p id="now" role="status">Checking…</p><p class="hint" id="jm" role="status"></p><p class="msg" id="wm" role="alert"></p>
+<h3>Saved networks</h3><ul id="saved"></ul><h3>Networks nearby</h3><ul id="near"></ul><div class="row"><button id="scan">Look for networks</button></div>
+<form id="wf"><h3>Add a network</h3><label>Name<input id="wn" maxlength="32" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Password (empty if it has none)<input id="wp" type="password" maxlength="64" autocomplete="off"></label><div class="row"><button>Save network</button></div></form>
+<p class="hint">When Birdy changes network, this page loses contact. Connect your device to the same network, then open Birdy again. If Birdy can't join, it goes back to the network it had.</p></section>
+<section><h2>Updates</h2><p id="us" role="status">Checking…</p><p class="hint" id="um"></p><div class="row"><button id="uc">Check for updates</button><button id="ug" hidden>Update now</button></div></section>
+<section><h2>This Birdy</h2><p id="sys"></p><div class="row"><button id="rs">Restart</button><button id="sd">Shut down</button></div><p class="hint" id="pm" role="status"></p>
+<details><summary class="hint">Change the password for this page</summary><form id="pf"><label>New password<input id="pp" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label><div class="row"><button>Change password</button></div></form></details>
+<div class="row"><button id="out">Sign out</button></div></section>
+</div></main>
+<script>
+const $=i=>document.getElementById(i);let key=sessionStorage.getItem("birdy-key"),hasPw=document.body.dataset.password==="set",timer=0,job="";
+$("back").href=`http://${location.hostname}:8080/`;
+async function api(path,body){const h=key?{Authorization:"Bearer "+key}:{};if(body)h["Content-Type"]="application/json";let r,d;
+ try{r=await fetch("/api/v1/"+path,{method:body?"POST":"GET",headers:h,body:body&&JSON.stringify(body),signal:AbortSignal.timeout(40000)});d=await r.json()}catch{throw Error("Lost contact with Birdy.")}
+ if(r.status===401&&key&&path!=="login"){leave();throw Error("Please sign in again.")}
+ if(!r.ok)throw Error(d.message||"That didn't work.");return d}
+function leave(){key=null;sessionStorage.removeItem("birdy-key");clearTimeout(timer);gate()}
+async function gate(){$("app").hidden=true;$("gate").hidden=false;$("gf").hidden=false;$("gm").textContent="";$("gp").value="";
+ if(hasPw){$("gt").textContent="Sign in";$("gh").textContent="Use the password you chose for this page.";$("gb").textContent="Sign in";$("gp").autocomplete="current-password";return}
+ $("gt").textContent="Choose a password";$("gb").textContent="Set password";$("gp").autocomplete="new-password";
+ $("gh").textContent="It protects Birdy's settings. Use at least 8 characters.";
+ try{if(!(await api("pair")).open){$("gf").hidden=true;$("gh").textContent="To choose a password, unplug Birdy, plug it back in, and open this page within 2 minutes."}}catch(e){$("gm").textContent=e.message}}
+$("gf").onsubmit=async e=>{e.preventDefault();$("gb").disabled=true;$("gm").textContent="";const password=$("gp").value;
+ try{if(!hasPw){await api("password",{password});hasPw=true}key=(await api("login",{password})).key;sessionStorage.setItem("birdy-key",key);$("gp").value="";open_()}catch(x){$("gm").textContent=x.message}$("gb").disabled=false};
+function open_(){$("gate").hidden=true;$("app").hidden=false;sys();poll()}
+// A stranger can name a network anything, so names only ever go in as plain text.
+function line(name,note,buttons){const l=document.createElement("li"),s=document.createElement("span");s.textContent=name;if(note){const n=document.createElement("small");n.textContent=note;s.append(n)}l.append(s);
+ for(const[t,f]of buttons){const b=document.createElement("button");b.type="button";b.textContent=t;b.setAttribute("aria-label",t+" "+name);b.onclick=async()=>{b.disabled=true;$("wm").textContent="";try{await f()}catch(e){$("wm").textContent=e.message}b.disabled=false};l.append(b)}return l}
+let drawn="";
+async function wifi(){const w=await api("wifi");
+ $("now").textContent=(w.mode==="client"?`On ${w.ssid}, signal ${w.signal}%`:w.mode==="hotspot"?`On its own Wi-Fi, ${w.ssid}`:"Not on Wi-Fi")+(w.wired?". Network cable connected.":"");
+ const j=w.job;$("jm").textContent=!j?"":j.state==="waiting"?`Looking for ${j.ssid}…`:j.state==="joining"?`Joining ${j.ssid}…`:j.state==="joined"?`Joined ${j.ssid}.`:`Couldn't join ${j.ssid}. ${j.message}`;
+ const same=JSON.stringify([w.networks,w.ssid,w.mode]);if(same!==drawn){drawn=same;
+  $("saved").replaceChildren(...w.networks.map(n=>{const on=w.mode==="client"&&w.ssid===n.ssid;return line(n.ssid,on?"In use":"",on?[]:[["Join",async()=>{await api("wifi/join",{ssid:n.ssid});poll()}],["Forget",async()=>{if(confirm(`Forget ${n.ssid}?`)){await api("wifi/forget",{ssid:n.ssid});poll()}}]])}))}
+ return j&&(j.state==="waiting"||j.state==="joining")}
+async function update(){const u=await api("update"),busy=u.state==="checking"||u.state==="updating";
+ $("us").textContent=u.state==="checking"?"Looking for updates…":u.state==="updating"?"Updating. This can take a few minutes. Keep Birdy plugged in.":`Version ${u.version}`+(u.available?`. ${u.latest?"Version "+u.latest:"A newer version"} is ready.`:u.latest?". Up to date.":"");
+ $("um").textContent=u.message;$("uc").disabled=busy;$("ug").hidden=!u.available;$("ug").disabled=busy;return busy}
+async function poll(){clearTimeout(timer);let fast=false;const k=key;try{if(!document.hidden){fast=await wifi();fast=await update()||fast}if($("wm").textContent==="Lost contact with Birdy. Trying again…")$("wm").textContent=""}catch(e){if(key)$("wm").textContent=e.message==="Lost contact with Birdy."?"Lost contact with Birdy. Trying again…":e.message}
+ if(key&&k===key){clearTimeout(timer);timer=setTimeout(poll,fast?2000:8000)}}
+async function sys(){try{const s=await api("system");$("sys").textContent=`${s.hostname}, version ${s.version}${s.commit?" ("+s.commit+")":""}${s.temp_c===null?"":", "+s.temp_c+" °C"}`}catch{}}
+$("scan").onclick=async()=>{const b=$("scan");b.disabled=true;b.textContent="Looking…";$("wm").textContent="";try{const r=await api("wifi/scan");
+ $("near").replaceChildren(...(r.networks.length?r.networks.map(n=>line(n.ssid,`Signal ${n.signal}%${n.secure?"":", no password"}`,[["Choose",()=>{$("wn").value=n.ssid;$("wp").value="";$("wp").focus()}]])):[line("None found","",[])]))}catch(e){$("wm").textContent=e.message}b.disabled=false;b.textContent="Look for networks"};
+$("wf").onsubmit=async e=>{e.preventDefault();$("wm").textContent="";try{await api("wifi/save",{ssid:$("wn").value,password:$("wp").value||null});$("wn").value=$("wp").value="";$("jm").textContent="Saved. Press Join to move Birdy to it.";poll()}catch(x){$("wm").textContent=x.message}};
+$("uc").onclick=async()=>{try{await api("update/check",{});poll()}catch(e){$("um").textContent=e.message}};
+$("ug").onclick=async()=>{if(!confirm("Update Birdy now? Putting stops for a few minutes."))return;try{await api("update/start",{});poll()}catch(e){$("um").textContent=e.message}};
+$("rs").onclick=async()=>{if(!confirm("Restart Birdy?"))return;try{await api("system/restart",{});$("pm").textContent="Restarting. Birdy is back in about a minute."}catch(e){$("pm").textContent=e.message}};
+$("sd").onclick=async()=>{if(!confirm("Shut Birdy down? You need to unplug it and plug it back in to start it again."))return;try{await api("system/shutdown",{});$("pm").textContent="Shutting down. Wait for the green light to stop blinking before you unplug Birdy."}catch(e){$("pm").textContent=e.message}};
+$("pf").onsubmit=async e=>{e.preventDefault();try{await api("password",{password:$("pp").value});$("pp").value="";$("pm").textContent="Password changed. Other browsers are signed out."}catch(x){$("pm").textContent=x.message}};
+$("out").onclick=async()=>{try{await api("unpair",{})}catch{}leave()};
+key?open_():gate();
+</script></body></html>
