@@ -2,7 +2,20 @@
 
 A small wireless side camera for putting, built to work alongside [OpenFlight](https://github.com/open-flight/openflight). Birdy sits beside the ball, films the putt at about 289 frames a second, and shows the speed, start direction and path on a web page.
 
-**Status: working prototype.** It reads real putts, but no reading has been checked against a tape measure yet. It isn't connected to OpenFlight yet either.
+![Birdy's printed case: angled, front, and inside from the back](docs/birdy-case.png)
+
+*Renders of the case. The last one has the back cover off, showing the camera at the top and the Raspberry Pi below. The red block is space set aside for a future infrared light.*
+
+> **Built with AI.** Much of this project's code and documentation was written with AI assistance. It may contain mistakes. Setting up Birdy installs packages, replaces a camera driver and changes system settings on your Pi, so back up anything important and use it at your own risk.
+
+> **Doesn't sync with OpenFlight yet.** Birdy currently works on its own, and nothing it measures is sent to OpenFlight.
+
+**Status: working prototype for putting.** It reads real putts, but no reading has been checked against a tape measure yet.
+
+## Where it's going
+
+- **OpenFlight sync:** send Birdy's readings to OpenFlight and show them in its app.
+- **Club face metrics:** use Birdy as OpenFlight's side camera to measure the club face as well as the ball. This is planned and hasn't been started, so Birdy doesn't measure anything about the club today.
 
 ## What it does
 

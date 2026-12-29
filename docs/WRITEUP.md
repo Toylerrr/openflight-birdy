@@ -87,4 +87,5 @@ Those same clips were used to tune the software, so new putts are the fair test.
 ## Next steps
 
 1. Hit a set of measured putts: straight, left and right.
-2. Move the display into the OpenFlight app.
+2. Sync with OpenFlight and show the readings in its app.
+3. Measure club face metrics for OpenFlight.
