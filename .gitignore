@@ -19,3 +19,6 @@ __pycache__/
 *.bak
 *.lock
 .~*
+putts/
+before-git-*/
+putt-ui/*.new

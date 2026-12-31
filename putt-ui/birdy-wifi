@@ -1,6 +1,7 @@
 #!/bin/bash
 # Birdy Wi-Fi fallback: if no known Wi-Fi connects, make our own. Go back to known Wi-Fi when nobody is using ours.
 AP=birdy-hotspot; DEV=wlan0; NM=${NM:-nmcli}; T=${T:-1}     # T scales the waits, for testing
+L=${LOCKDIR:-/run/birdy-wifi}; mkdir -p "$L"; exec 9>>"$L/lock"     # shared with birdy-admin: only one of them changes networks at a time
 log(){ echo "$*"; }
 active(){ $NM -t -f NAME,DEVICE,STATE con show --active | awk -F: -v d=$DEV '$(NF-1)==d && $NF=="activated"{sub(":"d":activated$","");print;exit}'; }
 nap(){ sleep "$(awk "BEGIN{print $1*$T}")"; }
@@ -10,13 +11,18 @@ known(){ $NM -t -f NAME,TYPE con show | sed -n 's/:802-11-wireless$//p' | sed 's
 home(){ $NM dev wifi rescan ifname $DEV >/dev/null 2>&1; nap 5
   while read -r c; do $NM --wait 25 con up id "$c" ifname $DEV >/dev/null 2>&1 </dev/null && { log "joined $c"; return 0; }; done < <(known); return 1; }
 hotspot(){ $NM --wait 30 con up id $AP ifname $DEV >/dev/null 2>&1 </dev/null && log "own Wi-Fi is on" || { log "could not start own Wi-Fi"; return 1; }; }
+free(){ flock -n 9 || return 1; flock -u 9; }                # false while a join is waiting or running
+switch(){ flock -n 9 || return 0; [ "$(active)" = "$1" ] && { shift; "$@"; }; flock -u 9; }      # only if nothing changed meanwhile
+leave(){ log "nobody on our Wi-Fi, looking for a known one"; $NM con down id $AP >/dev/null 2>&1; find; }
+find(){ home || hotspot; }
 if [ "$1" = test ]; then                                    # own Wi-Fi for 3 minutes, then back
-  hotspot; sleep 180; home || hotspot; exit; fi
+  flock 9; hotspot; sleep 180; home || hotspot; exit; fi
 miss=0
 while [ -z "$ROUNDS" ] || [ $((ROUNDS--)) -gt 0 ]; do
+  free || { miss=0; nap 5; continue; }
   a=$(active)
   if [ "$a" = $AP ]; then miss=0; nap 300
-    if [ "$(active)" = $AP ] && ! inuse; then log "nobody on our Wi-Fi, looking for a known one"; $NM con down id $AP >/dev/null 2>&1; home || hotspot; fi
+    if [ "$(active)" = $AP ] && ! inuse; then switch $AP leave; fi
   elif [ -n "$a" ]; then miss=0; nap 10
-  else miss=$((miss+1)); [ $miss -ge 5 ] && { log "no known Wi-Fi"; home || hotspot; miss=0; }; nap 10; fi
+  else miss=$((miss+1)); [ $miss -ge 5 ] && { log "no known Wi-Fi"; switch "" find; miss=0; }; nap 10; fi
 done

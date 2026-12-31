@@ -15,6 +15,9 @@ OPTS = os.environ.get("BIRDY_OPTS", os.path.join(HERE, "..", "settings.json"))
 S = {"want": 0.0, "phase": "off", "msg": "", "ball": None, "tap": None, "err": "", "putts": [], "strobe": {}, "id": 0, "setup": False, "seen": False, "here": False, "hold": 0.}
 CAL = os.environ.get("BIRDY_CAL", os.path.join(HERE, "..", "aim.json")); cal = {}
 lock = threading.Lock(); ring = None
+STATE = os.environ.get("BIRDY_STATE", "/var/lib/birdy")      # made by install-admin.sh
+try: VERSION = open(os.path.join(HERE, "..", "VERSION")).read().strip()
+except OSError: VERSION = "unknown"
 BUF = np.ones((480, 200, W), np.uint8)       # clip memory, set aside once: asking for it mid-putt can stall long enough to lose the frames
 
 
@@ -317,6 +320,10 @@ class Handler(BaseHTTPRequestHandler):
             if b: x, y = fxy(b[0], b[1]); b = {"x": x, "y": y, "r": b[2]}
             self.js({"phase": S["phase"], "msg": S["msg"], "ball": b, "dark": bool(S.get("dark")) and opts["auto"], "blur": opts["exp"] > 1500, "cam": [opts["exp"], opts["gain"], opts["auto"]], "putts": S["putts"], "seen": S["seen"],
                      "aim": aim_view(S["ball"])})
+        elif path == "/api/v1/info":                          # who this is; must not wake the camera
+            try: self.js({"device": "birdy", "api": 1, "id": open(os.path.join(STATE, "id")).read().strip(), "name": "Birdy", "version": VERSION, "admin_port": 8443})
+            except OSError: self.reply(404, "application/json", b'{"error": "not_found", "message": "Device management is not set up on this Birdy."}')
+        elif path.startswith("/api/"): self.reply(404, "application/json", b'{"error": "not_found", "message": "Birdy has nothing at that address."}')
         elif path == "/strobe.jpg" and q.isdigit() and int(q) in S["strobe"]: self.reply(200, "image/jpeg", S["strobe"][int(q)])
         elif path == "/frame.jpg":
             S["want"] = time.monotonic(); end = time.monotonic() + 5
@@ -327,6 +334,9 @@ class Handler(BaseHTTPRequestHandler):
         else: self.reply(404, "text/plain", b"not found")
 
     def do_POST(self):
+        if self.path.startswith("/api/"):                     # passwords and keys are only taken over HTTPS, on port 8443
+            n = self.headers.get("Content-Length", ""); self.rfile.read(min(int(n), 4096) if n.isdigit() else 0)
+            self.close_connection = True; self.reply(404, "application/json", b'{"error": "not_found", "message": "Birdy has nothing at that address."}'); return
         try:
             # JSON only: stops other web pages from posting here through your browser.
             if self.headers.get("Content-Type") != "application/json": raise ValueError

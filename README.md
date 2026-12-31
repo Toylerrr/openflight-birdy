@@ -6,7 +6,7 @@ A small wireless side camera for putting, built to work alongside [OpenFlight](h
 
 *Renders of the case. The last one has the back cover off, showing the camera at the top and the Raspberry Pi below. The red block is space set aside for a future infrared light.*
 
-> **Built with AI.** Much of this project's code and documentation was written with AI assistance. It may contain mistakes. Setting up Birdy installs packages, replaces a camera driver and changes system settings on your Pi, so back up anything important and use it at your own risk.
+> **Built with AI.** Much of this project's code and documentation was written with AI assistance. It may contain mistakes. Setting up Birdy installs packages, replaces a camera driver, adds a helper that runs as root and changes system settings on your Pi, so back up anything important and use it at your own risk.
 
 > **Doesn't sync with OpenFlight yet.** Birdy currently works on its own, and nothing it measures is sent to OpenFlight.
 
@@ -59,20 +59,34 @@ These steps were worked out on one Pi running Debian 13 (Raspberry Pi OS) with k
    pip install --target lib --no-deps opencv-python-headless
    gcc -O3 -mcpu=cortex-a53 -shared -fPIC -o ballfit.so ballfit.c -lm
    gcc -O3 -mcpu=cortex-a53 -o puttcap puttcap.c -lpthread
-   chmod +x cap.sh run.sh birdy-wifi
+   chmod +x cap.sh run.sh
    ```
 
 5. **Start it:** run `./run.sh`, then open `http://<your-pi>.local:8080`.
 
-6. **Start at power-on (optional).** Run `crontab -e` and add this line with your own path:
+6. **Finish the setup.** Stop the page with Ctrl+C, then run this from Birdy's normal user:
 
+   ```bash
+   sudo bash install-admin.sh
    ```
-   @reboot /home/<you>/birdy/putt-ui/run.sh
-   ```
 
-7. **Birdy's own Wi-Fi (optional).** Run `sudo bash install-hotspot.sh`. When Birdy can't find a known network for about a minute, it makes one called **Birdy** with the password `openflight`. Join it and open `http://10.42.0.1:8080`. The password is public, so anyone nearby could join and see the camera. To set your own, run `sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh`. To undo it, add `--remove`.
+   Birdy now starts at power-on, and you can manage its Wi-Fi, updates, restart and shutdown. If you used the old `@reboot` crontab line, the installer removes it. It's safe to run again, and `--remove` undoes it.
 
-The page has no login. Anyone on the same network can open it and see the camera, so only use Birdy on networks you trust.
+   It also sets up **Birdy's own Wi-Fi**. When Birdy can't find a known network for about a minute, it makes one called **Birdy**. The installer shows the password at the end, so write it down. To choose your own, run `sudo BIRDY_WIFI_PASSWORD=yourpassword bash install-hotspot.sh`. Join that network and open `http://10.42.0.1:8080`.
+
+The putting page has no login. Anyone on the same network can open it and see the camera, so only use Birdy on networks you trust. The settings below do need a password or a key.
+
+## Managing Birdy
+
+**With OpenFlight Manager:** pair Birdy there. A new Birdy can be paired at any time. After that, pairing is open for 2 minutes each time Birdy is powered on.
+
+**On its own:** open the putting page and choose **Open Birdy settings**, or go to `https://<your-pi>.local:8443`. Your browser warns about the certificate the first time, because Birdy makes its own. Choose a password, and you can then change Wi-Fi, update, restart or shut down. If Birdy is already paired and has no password yet, unplug it, plug it back in and open the page within 2 minutes.
+
+**Forgot the password?** Over SSH, run `rm /var/lib/birdy/password.json && sudo systemctl restart birdy-admin`, then power Birdy off and on and choose a new one within 2 minutes.
+
+**Updates** come from this repository's `main` branch. If a new version doesn't start, Birdy goes back to the one it had. If you changed its files by hand, it leaves them alone and says so. To see what the services are doing: `journalctl -u birdy-page -u birdy-admin`.
+
+The API is described in [docs/API.md](docs/API.md).
 
 ## Taking a putt
 
@@ -92,10 +106,17 @@ Good, even light helps more than any setting.
 | `putt-ui/track.py`, `ballfit.c` | Finding and following the ball |
 | `putt-ui/aim.py` | Lens correction, direction, speed along the floor, roll estimate |
 | `putt-ui/birdy-wifi`, `install-hotspot.sh` | Birdy's own Wi-Fi |
+| `putt-ui/birdy_admin.py`, `admin.html` | Device management and its page, on port 8443 |
+| `putt-ui/birdy-admin` | The small helper that runs as root |
+| `putt-ui/birdy_update.py` | Updates, and going back if one fails |
+| `putt-ui/install-admin.sh` | Sets up everything above |
+| `putt-ui/run.sh` | Starts the page by hand and keeps it running |
+| `tests/` | Tests for device management, on any computer with Python and Git: `python -m unittest discover tests` |
 | `putt-ui/sim.py`, `e2e.py` | Simulated camera, and a full test that runs on the Pi |
 | `putt-ui/aimtest.py`, `curvetest.py`, `lenstest.py` | Direction and speed tests that run on any computer with NumPy and OpenCV |
 | `case/` | The case design, printed parts and reference models |
 | `marker/` | Floor marker, to print on paper or in 3D |
+| `docs/API.md` | The device management API |
 | `docs/WRITEUP.md` | How it was built, test results and known limits |
 
 ## Known limits
