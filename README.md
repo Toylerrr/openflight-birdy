@@ -34,9 +34,16 @@ Everything runs on the Raspberry Pi. The phone or computer only shows the page.
 - Raspberry Pi 3 B+
 - InnoMaker OV9281 camera (mono, global shutter)
 - The printed case in `case/STLs/`
+- Screws, a tripod nut and a camera cable, listed in the [build guide](docs/BUILD.md#what-you-need)
 - The floor marker: `marker/birdy_floor_marker.pdf` on paper, or the two-color 3D print (`birdy_marker_white.stl` and `birdy_marker_black.stl`, loaded together as one object)
 
 Print the marker at 100% scale. **Its black square must measure 100 mm.**
+
+## Putting it together
+
+**[Follow the build guide](docs/BUILD.md)**, with a picture for each step. Do the setup below before you close the case, so you can check the camera first.
+
+![Birdy's parts pulled apart, in the order they go together](docs/build/0-what-goes-where.png)
 
 ## Setup
 
@@ -116,6 +123,7 @@ Good, even light helps more than any setting.
 | `putt-ui/aimtest.py`, `curvetest.py`, `lenstest.py` | Direction and speed tests that run on any computer with NumPy and OpenCV |
 | `case/` | The case design, printed parts and reference models |
 | `marker/` | Floor marker, to print on paper or in 3D |
+| `docs/BUILD.md`, `docs/build/` | How to put Birdy together, with pictures |
 | `docs/API.md` | The device management API |
 | `docs/WRITEUP.md` | How it was built, test results and known limits |
 
